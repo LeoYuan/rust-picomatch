@@ -39,7 +39,8 @@
   },
   "license": "MIT",
   "devDependencies": {
-    "@napi-rs/cli": "^3"
+    "@napi-rs/cli": "^3",
+    "picomatch": "^4.0.4"
   },
   "scripts": {
     "artifacts": "napi artifacts",
