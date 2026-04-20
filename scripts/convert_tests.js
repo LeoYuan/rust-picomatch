@@ -9,9 +9,9 @@ if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
 function sanitizeIdent(name) {
   return name
     .replace(/[^a-zA-Z0-9_\u4e00-\u9fa5]/g, '_')
-    .replace(/^[0-9]/, '_$&')
     .replace(/_+/g, '_')
     .replace(/^_+|_+$/g, '')
+    .replace(/^[0-9]/, '_$&')
     || 'test';
 }
 
@@ -59,11 +59,26 @@ function splitArgs(argsStr) {
   return args;
 }
 
+function unescapeJsString(str) {
+  return str
+    .replace(/\\\\/g, '\x00BACKSLASH\x00')
+    .replace(/\\'/g, "'")
+    .replace(/\\"/g, '"')
+    .replace(/\\n/g, '\n')
+    .replace(/\\r/g, '\r')
+    .replace(/\\t/g, '\t')
+    .replace(/\\b/g, '\b')
+    .replace(/\\f/g, '\f')
+    .replace(/\\v/g, '\v')
+    .replace(/\\0/g, '\0')
+    .replace(/\x00BACKSLASH\x00/g, '\\');
+}
+
 function parseArg(arg) {
   arg = arg.trim();
-  if (arg.startsWith("'") && arg.endsWith("'")) return { type: 'string', value: arg.slice(1, -1).replace(/\\'/g, "'") };
-  if (arg.startsWith('"') && arg.endsWith('"')) return { type: 'string', value: arg.slice(1, -1).replace(/\\"/g, '"') };
-  if (arg.startsWith('`') && arg.endsWith('`')) return { type: 'string', value: arg.slice(1, -1) };
+  if (arg.startsWith("'") && arg.endsWith("'")) return { type: 'string', value: unescapeJsString(arg.slice(1, -1)) };
+  if (arg.startsWith('"') && arg.endsWith('"')) return { type: 'string', value: unescapeJsString(arg.slice(1, -1)) };
+  if (arg.startsWith('`') && arg.endsWith('`')) return { type: 'string', value: unescapeJsString(arg.slice(1, -1)) };
   if (arg === 'true') return { type: 'bool', value: true };
   if (arg === 'false') return { type: 'bool', value: false };
   if (arg === 'undefined' || arg === 'null') return { type: 'null' };
@@ -196,6 +211,10 @@ function convertAssert(line) {
       const argsStr = extractArgs(line, start);
       const args = splitArgs(argsStr).map(parseArg);
       const values = args.map(argToRustExpr);
+      if (values.some(v => v && typeof v === 'object' && v.type === 'skip')) {
+        const reason = values.find(v => v && typeof v === 'object' && v.type === 'skip').reason;
+        return `// SKIP: match_list with ${reason}`;
+      }
       const closeParen = line.indexOf(')', m.index + m[0].length + argsStr.length);
       if (closeParen !== -1) {
         const rest = line.substring(closeParen + 1);
@@ -260,6 +279,7 @@ function convertFile(jsFile) {
 
   let hasContent = false;
   const usedNames = new Set();
+  const usedModNames = new Set();
 
   function uniqueName(name) {
     let base = sanitizeIdent(name);
@@ -270,6 +290,18 @@ function convertFile(jsFile) {
       counter++;
     }
     usedNames.add(result);
+    return result;
+  }
+
+  function uniqueModName(name) {
+    let base = sanitizeIdent(name);
+    let result = base;
+    let counter = 1;
+    while (usedModNames.has(result)) {
+      result = `${base}_${counter}`;
+      counter++;
+    }
+    usedModNames.add(result);
     return result;
   }
 
@@ -287,7 +319,7 @@ function convertFile(jsFile) {
     }
   } else {
     for (const desc of describes) {
-      const modName = sanitizeIdent(desc.name);
+      const modName = uniqueModName(desc.name);
       lines.push(`mod ${modName} {`);
       lines.push('    use super::*;');
       lines.push('');
